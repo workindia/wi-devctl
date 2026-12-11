@@ -13,7 +13,7 @@ Developer control plane CLI — sync and manage developer tooling configurations
 - **Self-updating binary** — Single executable with automatic updates from GitHub releases
 - **Background config sync** — Optional hourly pull via launchd (macOS) or cron (Linux), with desktop notifications when updates land
 - **One-shot install** — Optional `install.sh` env vars to install devctl, run `ai-kit setup`, and register background sync in one run
-- **Backup before overwrite** — Snapshots targets before applying changes; old backups are pruned automatically (keeps last 3 per repo by default)
+- **Backup before overwrite** — Snapshots targets before applying changes into `~/.devctl/backups/<repo>-<timestamp>/<target>/` (one sub-folder per target, such as `.cursor/` or `.claude/`; targets backed up in the same second share the timestamp folder); old backups are pruned automatically (keeps last 3 per repo by default)
 
 ## High-Level Design (HLD)
 
@@ -331,7 +331,7 @@ Run `pytest` from the repo root (uses `pythonpath = ["src"]` in `pyproject.toml`
 | **Background install** | `tests/test_background_sync.py` | launchd plist write (mocked `launchctl`), missing binary, uninstall when absent |
 | **Notifications** | `tests/test_notify.py` | `DEVCTL_SKIP_NOTIFY`, macOS `osascript` path |
 | **Repos** | `tests/test_repo_manager.py` | URL → slug, `fetch_and_has_updates` (mocked git) |
-| **Backups** | `tests/test_backup.py` | Backup snapshots, retention pruning, dry-run |
+| **Backups** | `tests/test_backup.py` | Backup snapshots, several targets in the same second, retention pruning, dry-run |
 | **SSL** | `tests/test_ssl_certs.py` | certifi CA bundle configuration for HTTPS |
 
 End-to-end **git clone**, **auto-update binary replace**, and **real launchd/cron** are not run in CI (use a manual machine or staging for those).
