@@ -128,7 +128,12 @@ def prune_backups(
 
 
 def backup_target(target_path: Path, slug: str) -> Path | None:
-    """Backup existing target to ~/.devctl/backups/<slug>-<timestamp>/. Returns backup path or None if nothing to backup."""
+    """Backup existing target to ~/.devctl/backups/<slug>-<timestamp>/<target name>.
+
+    Every target backed up in the same second shares one <slug>-<timestamp> folder, each in
+    its own sub-folder (e.g. .cursor/ and .claude/), so protocols applied back to back never
+    collide. Returns the backup path, or None if there is nothing to back up.
+    """
     if not target_path.exists():
         return None
 
@@ -136,7 +141,15 @@ def backup_target(target_path: Path, slug: str) -> Path | None:
     backups_dir.mkdir(parents=True, exist_ok=True)
 
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    backup_path = backups_dir / f"{slug}-{timestamp}"
+    run_dir = backups_dir / f"{slug}-{timestamp}"
+    run_dir.mkdir(exist_ok=True)
+
+    backup_path = run_dir / target_path.name
+    suffix = 2
+    while backup_path.exists():
+        backup_path = run_dir / f"{target_path.name}-{suffix}"
+        suffix += 1
+    label = f"{run_dir.name}/{backup_path.name}"
 
     if target_path.is_dir():
         size = _get_dir_size(target_path)
@@ -145,14 +158,13 @@ def backup_target(target_path: Path, slug: str) -> Path | None:
         start = time.monotonic()
         _copytree_with_progress(target_path, backup_path, size)
         elapsed = time.monotonic() - start
-        log_status(f"Backup complete ({elapsed:.1f}s) → {backup_path.name}")
+        log_status(f"Backup complete ({elapsed:.1f}s) → {label}")
     else:
         log_status(f"Backing up {target_path}...")
         start = time.monotonic()
-        backup_path.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(target_path, backup_path / target_path.name)
+        shutil.copy2(target_path, backup_path)
         elapsed = time.monotonic() - start
-        log_status(f"Backup complete ({elapsed:.1f}s)")
+        log_status(f"Backup complete ({elapsed:.1f}s) → {label}")
 
     log_verbose(f"Backup saved to {backup_path}")
     return backup_path

@@ -140,3 +140,81 @@ protocols:
     assert "test-slug-20260101T000000Z" not in remaining
     assert "test-slug-20260102T000000Z" not in remaining
     assert any(name.startswith("test-slug-2026") and name.endswith("Z") for name in remaining)
+
+
+@pytest.fixture
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every backup in the test start in the same UTC second."""
+    from datetime import UTC, datetime
+
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # noqa: ANN001, ANN206
+            return datetime(2026, 12, 11, 8, 58, 19, tzinfo=UTC)
+
+    monkeypatch.setattr(backup, "datetime", _FrozenDatetime)
+
+
+def _make_target(parent: Path, name: str, marker: str) -> Path:
+    target = parent / name
+    (target / "skills").mkdir(parents=True)
+    (target / "skills" / "marker.txt").write_text(marker)
+    return target
+
+
+def test_backup_target_two_targets_same_second(
+    backups_home: Path, tmp_path: Path, frozen_clock: None
+) -> None:
+    """Two protocols backed up within one second must not collide (Errno 17)."""
+    cursor = _make_target(tmp_path / "home", ".cursor", "cursor")
+    claude = _make_target(tmp_path / "home", ".claude", "claude")
+
+    cursor_backup = backup.backup_target(cursor, "org-repo")
+    claude_backup = backup.backup_target(claude, "org-repo")
+
+    run_dir = backups_home / "org-repo-20261211T085819Z"
+    assert cursor_backup == run_dir / ".cursor"
+    assert claude_backup == run_dir / ".claude"
+    assert (cursor_backup / "skills" / "marker.txt").read_text() == "cursor"
+    assert (claude_backup / "skills" / "marker.txt").read_text() == "claude"
+    assert [p.name for p in backups_home.iterdir()] == [run_dir.name]
+
+
+def test_backup_target_same_name_targets_same_second(
+    backups_home: Path, tmp_path: Path, frozen_clock: None
+) -> None:
+    """Targets that share a folder name in the same second get separate sub-folders."""
+    first = _make_target(tmp_path / "a", "skills", "first")
+    second = _make_target(tmp_path / "b", "skills", "second")
+
+    first_backup = backup.backup_target(first, "org-repo")
+    second_backup = backup.backup_target(second, "org-repo")
+
+    assert first_backup != second_backup
+    assert first_backup.parent == second_backup.parent
+    assert (first_backup / "skills" / "marker.txt").read_text() == "first"
+    assert (second_backup / "skills" / "marker.txt").read_text() == "second"
+
+
+def test_prune_backups_counts_runs_with_multiple_targets(
+    backups_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retention counts timestamp folders; a folder can hold several targets' backups."""
+    from datetime import UTC, datetime
+
+    for second in range(5):
+        class _Clock(datetime):
+            @classmethod
+            def now(cls, tz=None, _s=second):  # noqa: ANN001, ANN206
+                return datetime(2026, 12, 11, 8, 58, _s, tzinfo=UTC)
+
+        monkeypatch.setattr(backup, "datetime", _Clock)
+        backup.backup_target(_make_target(tmp_path / f"run{second}", ".cursor", "c"), "org-repo")
+        backup.backup_target(_make_target(tmp_path / f"run{second}", ".claude", "c"), "org-repo")
+
+    backup.prune_backups("org-repo")
+
+    kept = sorted(p.name for p in backups_home.iterdir())
+    assert kept == [f"org-repo-20261211T08580{s}Z" for s in (2, 3, 4)]
+    for name in kept:
+        assert sorted(p.name for p in (backups_home / name).iterdir()) == [".claude", ".cursor"]
