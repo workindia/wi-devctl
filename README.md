@@ -297,7 +297,7 @@ Interactive `devctl ai-kit update` still works when you want explicit pulls and 
 devctl local doppler sync
 ```
 
-This downloads the token now, even if the version is unchanged, and opens the AWS login page if the login has expired. Run it after a token rotation. It also turns on background sync, which runs inside the hourly `ai-kit sync --background` job and:
+This downloads the token now, even if the version is unchanged, and opens the AWS login page if the login has expired. If no browser opens, open the URL it prints. Run it after a token rotation. It also turns on background sync, which runs inside the hourly `ai-kit sync --background` job and:
 
 - downloads the token only when the SSM parameter version changes
 - keeps the saved token when the AWS login has expired, and reminds you at most once a day

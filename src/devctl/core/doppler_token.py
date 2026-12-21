@@ -205,14 +205,17 @@ def _aws_env(config_path: Path) -> dict[str, str]:
     return env
 
 
-def _run_aws(config: DopplerConfig, args: list[str], timeout: int) -> str:
+def _run_aws(config: DopplerConfig, args: list[str], timeout: int, show_output: bool = False) -> str:
     command = [_aws_binary(), *args, "--profile", _PROFILE]
     try:
         result = subprocess.run(
             command,
             env=_aws_env(_write_aws_config(config)),
             stdin=subprocess.DEVNULL,
-            capture_output=True,
+            # show_output leaves stdout on the terminal; never use it for a command
+            # whose output holds the token.
+            stdout=None if show_output else subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             timeout=timeout,
         )
@@ -238,9 +241,13 @@ def _classify_error(stderr: str) -> DopplerSyncError:
     return DopplerSyncError(f"AWS CLI failed: {last_line[:300]}")
 
 
-def _login(config: DopplerConfig) -> None:
-    """Open the browser approval page and wait for the developer."""
-    _run_aws(config, ["sso", "login"], _LOGIN_TIMEOUT)
+def _login(config: DopplerConfig, show_url: bool = False) -> None:
+    """Open the browser approval page and wait for the developer.
+
+    show_url prints the AWS CLI output, which has the URL to open by hand when
+    no browser opens. The hourly job leaves it off to keep its log clean.
+    """
+    _run_aws(config, ["sso", "login"], _LOGIN_TIMEOUT, show_output=show_url)
 
 
 def _remote_version(config: DopplerConfig) -> int:
@@ -327,7 +334,7 @@ def force_sync(config: DopplerConfig) -> str:
     try:
         return _sync(config, force=True)
     except LoginRequired:
-        _login(config)
+        _login(config, show_url=True)
         return _sync(config, force=True)
 
 

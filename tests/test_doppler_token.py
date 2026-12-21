@@ -32,6 +32,7 @@ args = sys.argv[1:]
 with open(d / "calls", "a") as f:
     f.write(json.dumps({{{{"args": args, "env": dict(os.environ)}}}}) + "\\n")
 if args[:2] == ["sso", "login"]:
+    print("Open https://example.awsapps.com/authorize", flush=True)
     (d / "error").unlink(missing_ok=True)
     sys.exit(0)
 if (d / "error").exists():
@@ -118,6 +119,20 @@ def test_sync_logs_in_when_session_expired(aws: FakeAws) -> None:
     assert _run("sync").exit_code == 0
     assert aws.count("login") == 1
     assert aws.token_file.exists()
+
+
+def test_only_manual_sync_shows_the_login_url(aws: FakeAws, capfd: pytest.CaptureFixture) -> None:
+    aws.set("error", "Error loading SSO Token: Token for example does not exist")
+    dt.set_enabled(True)
+    dt.background_sync()
+    assert aws.count("login") == 1
+    assert "authorize" not in capfd.readouterr().out
+
+    aws.set("error", "Error loading SSO Token: Token for example does not exist")
+    dt.force_sync(dt.load_config())
+    out = capfd.readouterr().out
+    assert "https://example.awsapps.com/authorize" in out
+    assert TOKEN not in out
 
 
 def test_sync_without_access_does_not_login(aws: FakeAws) -> None:
