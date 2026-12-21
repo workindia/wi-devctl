@@ -76,6 +76,14 @@ def sync(background: bool, verbose: bool) -> None:
             )
         else:
             click.echo(f"[{ts}] devctl ai-kit sync: ok, {len(repos)} repo(s) up to date")
+
+        # Runs after the config sync, so it uses the latest managed settings.
+        from devctl.core.doppler_token import background_sync
+
+        sys.stdout.flush()
+        doppler_message = background_sync()
+        if doppler_message:
+            click.echo(f"[{ts}] devctl local doppler: {doppler_message}")
     else:
         if not list_repos():
             click.echo("No managed repos. Run 'devctl ai-kit setup --repo <url>' first.")
