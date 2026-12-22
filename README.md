@@ -45,13 +45,15 @@ Developer control plane CLI — sync and manage developer tooling configurations
 |-------|--------|----------------|
 | **CLI** | main | Root group, auto-update hook, `list`, `update-cli` |
 | **CLI** | ai-kit | setup, sync, update, install/uninstall-background-sync, status, doctor |
-| **CLI** | devspace / local | Domain stubs (planned) |
+| **CLI** | local | `doppler` sync, status, disable |
+| **CLI** | devspace | Domain stub (planned) |
 | **Core** | repo_manager | Clone/pull Git repos, URL → slug |
 | **Core** | protocol_engine | Parse `protocol.yaml`, execute file_sync, etc. |
 | **Core** | versioning | Persist repo metadata in `state.json` |
 | **Core** | backup | Snapshot target before overwrite |
 | **Core** | updater | Self-update binary from GitHub releases |
 | **Core** | config_sync | Check managed repos for new pushes, pull and re-apply, notify |
+| **Core** | doppler_token | Keep a local Doppler token file in sync with AWS SSM through SSO |
 | **Core** | background_sync | Install/uninstall launchd (macOS) or cron (Linux) for hourly sync |
 | **Utils** | shell, yaml_loader, logging, notify | Paths, YAML, stderr logging, OS notifications |
 
@@ -144,6 +146,9 @@ devctl ai-kit sync -v                         # Same, with step-by-step messages
 devctl ai-kit update                          # Pull all managed repos and re-apply (explicit)
 devctl ai-kit status                          # Show drift vs protocol obligations
 devctl ai-kit doctor                          # Validate configs
+devctl local doppler sync                     # Download the Doppler token now, turn on hourly sync
+devctl local doppler status                   # Show sync state and token version
+devctl local doppler disable                  # Turn off hourly token sync, keep the token
 devctl list                                   # List managed repos
 devctl update-cli                             # Force devctl binary update
 devctl --help
@@ -197,7 +202,7 @@ A **domain** is a grouped set of CLI commands for a specific use case. Each doma
 |--------|---------|--------|
 | **ai-kit** | Sync AI tooling configs (Cursor rules, skills) from repos | ✅ Implemented |
 | **devspace** | Dev environment provisioning (containers, VMs) | 🚧 Planned |
-| **local** | Local dev tooling (env vars, daemons, scripts) | 🚧 Planned |
+| **local** | Local dev tooling: shared Doppler token sync (`local doppler`) | ✅ Implemented |
 
 ### How use cases work
 
@@ -284,6 +289,37 @@ devctl ai-kit sync -v
 
 Interactive `devctl ai-kit update` still works when you want explicit pulls and printed output per repo.
 
+### Local Doppler token
+
+`devctl local doppler` keeps a shared, read-only Doppler token for local development in a private file (mode `600`), copied from an AWS SSM parameter through AWS SSO. It needs AWS CLI v2.
+
+```bash
+devctl local doppler sync
+```
+
+This downloads the token now, even if the version is unchanged, and opens the AWS login page if the login has expired. If no browser opens, open the URL it prints. Run it after a token rotation. It also turns on background sync, which runs inside the hourly `ai-kit sync --background` job and:
+
+- downloads the token only when the SSM parameter version changes
+- keeps the saved token when the AWS login has expired, and reminds you at most once a day
+- opens the login page by itself only when there is no token yet, at most once a day
+
+Settings come from `devctl/doppler-local.yaml` in a managed config repo. Keep that repo private, and never put the token in it:
+
+```yaml
+sso_session: example
+sso_start_url: https://example.awsapps.com/start
+sso_region: us-east-1
+sso_account_id: "123456789012"
+sso_role_name: ExampleRole
+ssm_region: us-east-1
+ssm_parameter: /example/token
+token_path: ~/.config/example/token
+auto_enable: false              # true: turn on background sync without a manual first run...
+auto_enable_marker: EXAMPLE_VAR # ...on machines whose ~/.zshrc contains this text
+```
+
+devctl writes its own AWS config under `~/.devctl/aws/` and never changes `~/.aws/config`.
+
 ## Project Structure
 
 ```
@@ -332,6 +368,7 @@ Run `pytest` from the repo root (uses `pythonpath = ["src"]` in `pyproject.toml`
 | **Notifications** | `tests/test_notify.py` | `DEVCTL_SKIP_NOTIFY`, macOS `osascript` path |
 | **Repos** | `tests/test_repo_manager.py` | URL → slug, `fetch_and_has_updates` (mocked git) |
 | **Backups** | `tests/test_backup.py` | Backup snapshots, several targets in the same second, retention pruning, dry-run |
+| **Doppler token** | `tests/test_doppler_token.py` | Force and background sync, login and access errors, file mode, no token in output, unsafe config (fake `aws` executable) |
 | **SSL** | `tests/test_ssl_certs.py` | certifi CA bundle configuration for HTTPS |
 
 End-to-end **git clone**, **auto-update binary replace**, and **real launchd/cron** are not run in CI (use a manual machine or staging for those).
